@@ -67,7 +67,7 @@
             <p class="status status--error" *ngIf="errorMessage">{{ errorMessage }}</p>
 
             <ul class="pair-list" *ngIf="!loadingPairs">
-                <li *ngFor="let pair of filteredPairs; trackBy: trackPair" (click)="choosePair(pair)"
+                <li *ngFor="let pair of visiblePairs; trackBy: trackPair" (click)="choosePair(pair)"
                     [class.active]="selectedPair?.key === pair.key">
                     <div class="pair-list__verbs">
                         <span class="es">{{ pair.es }}</span>
@@ -79,6 +79,9 @@
             </ul>
             <p class="status" *ngIf="!loadingPairs && !filteredPairs.length">
                 No hay pares que coincidan con la búsqueda actual.
+            </p>
+            <p class="status status--info" *ngIf="hiddenPairCount">
+                Hay {{ hiddenPairCount | number }} pares adicionales. Refina la búsqueda para verlos.
             </p>
         </aside>
 

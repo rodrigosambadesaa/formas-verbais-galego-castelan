@@ -6,6 +6,8 @@ namespace App\Services;
 
 class CorpusRepository
 {
+    private const CACHE_VERSION = 2;
+
     public function __construct(
         private readonly ?string $dataDir = null,
     ) {
@@ -22,6 +24,7 @@ class CorpusRepository
         }
 
         $cacheKey = md5(json_encode([
+            self::CACHE_VERSION,
             $pairsPath,
             filemtime($pairsPath),
             filesize($pairsPath),
@@ -55,9 +58,57 @@ class CorpusRepository
     {
         $pairAggregates = [];
         $alignments = [];
-        $currentPairEs = '';
-        $currentPairGl = '';
         $missingAlignments = !is_file($alignmentsPath);
+
+        $appendAlignment = function (array $row, string $pairEs, string $pairGl) use (&$alignments, &$pairAggregates): void {
+            $pairKey = $this->buildPairKey($pairEs, $pairGl);
+            $alignments[] = [
+                'es' => $row['es'],
+                'gl' => $row['gl'],
+                'tense' => $row['tense'],
+                'person' => $row['person'],
+                'pairEs' => $pairEs,
+                'pairGl' => $pairGl,
+                'pairKey' => $pairKey,
+                'searchBlob' => $this->normalizeText(
+                    implode(' ', [$row['es'], $row['gl'], $row['tense'], $row['person'], $pairEs, $pairGl])
+                ),
+            ];
+
+            $pairAggregates[$pairKey] ??= ['count' => 0, 'parts' => []];
+            $pairAggregates[$pairKey]['count']++;
+            array_push(
+                $pairAggregates[$pairKey]['parts'],
+                $row['es'],
+                $row['gl'],
+                $row['tense'],
+                $row['person'],
+            );
+        };
+
+        $legacyBlock = [];
+        $legacyPairEs = '';
+        $legacyPairGl = '';
+        $flushLegacyBlock = function () use (
+            &$legacyBlock,
+            &$legacyPairEs,
+            &$legacyPairGl,
+            $appendAlignment,
+        ): void {
+            if ($legacyPairEs !== '' && $legacyPairGl !== '') {
+                foreach ($legacyBlock as $row) {
+                    $appendAlignment($row, $legacyPairEs, $legacyPairGl);
+                }
+            }
+
+            $legacyBlock = [];
+            $legacyPairEs = '';
+            $legacyPairGl = '';
+        };
+        $simpleTenses = array_fill_keys([
+            'PI-PI', 'II-II', 'EI-EI', 'FI-FI', 'TI-TI',
+            'PS-PS', 'IS-IS', 'FS-FS', 'IA-IA', 'IN-IN',
+        ], true);
 
         if (!$missingAlignments) {
             $handle = fopen($alignmentsPath, 'rb');
@@ -77,36 +128,33 @@ class CorpusRepository
                 }
 
                 [$formEs, $formGl, $tense, $person] = array_map('trim', array_slice($parts, 0, 4));
-                if ($tense === 'FN-FN' && $person === 'Inf') {
-                    $currentPairEs = $formEs;
-                    $currentPairGl = $formGl;
-                }
+                $row = ['es' => $formEs, 'gl' => $formGl, 'tense' => $tense, 'person' => $person];
 
-                if ($currentPairEs === '' || $currentPairGl === '') {
+                if (count($parts) >= 6 && trim($parts[4]) !== '' && trim($parts[5]) !== '') {
+                    $flushLegacyBlock();
+                    $appendAlignment($row, trim($parts[4]), trim($parts[5]));
                     continue;
                 }
 
-                $pairKey = $this->buildPairKey($currentPairEs, $currentPairGl);
-                $alignments[] = [
-                    'es' => $formEs,
-                    'gl' => $formGl,
-                    'tense' => $tense,
-                    'person' => $person,
-                    'pairEs' => $currentPairEs,
-                    'pairGl' => $currentPairGl,
-                    'pairKey' => $pairKey,
-                    'searchBlob' => $this->normalizeText(implode(' ', [$formEs, $formGl, $tense, $person, $currentPairEs, $currentPairGl])),
-                ];
-
-                if (!isset($pairAggregates[$pairKey])) {
-                    $pairAggregates[$pairKey] = ['count' => 0, 'parts' => []];
+                if ($tense === 'PAIR_ONLY') {
+                    $flushLegacyBlock();
+                    $appendAlignment($row, $formEs, $formGl);
+                    continue;
                 }
 
-                $pairAggregates[$pairKey]['count']++;
-                array_push($pairAggregates[$pairKey]['parts'], $formEs, $formGl, $tense, $person);
+                if ($legacyPairEs !== '' && isset($simpleTenses[$tense])) {
+                    $flushLegacyBlock();
+                }
+
+                $legacyBlock[] = $row;
+                if ($tense === 'FN-FN' && $person === 'Inf') {
+                    $legacyPairEs = $formEs;
+                    $legacyPairGl = $formGl;
+                }
             }
 
             fclose($handle);
+            $flushLegacyBlock();
         }
 
         $pairs = [];

@@ -80,6 +80,24 @@ class PairAggregate {
   final List<String> parts = <String>[];
 }
 
+class RawAlignment {
+  const RawAlignment({
+    required this.es,
+    required this.gl,
+    required this.tense,
+    required this.person,
+    this.pairEs,
+    this.pairGl,
+  });
+
+  final String es;
+  final String gl;
+  final String tense;
+  final String person;
+  final String? pairEs;
+  final String? pairGl;
+}
+
 class ParsedDataset {
   const ParsedDataset({
     required this.pairs,
@@ -189,8 +207,47 @@ class _VerbExplorerPageState extends State<VerbExplorerPage> {
   ) {
     final pairAggregates = <String, PairAggregate>{};
     final alignments = <AlignmentRow>[];
-    String currentPairEs = '';
-    String currentPairGl = '';
+
+    void appendAlignment(RawAlignment row, String pairEs, String pairGl) {
+      final pairKey = _buildPairKey(pairEs, pairGl);
+      alignments.add(
+        AlignmentRow(
+          es: row.es,
+          gl: row.gl,
+          tense: row.tense,
+          person: row.person,
+          pairEs: pairEs,
+          pairGl: pairGl,
+          pairKey: pairKey,
+          searchBlob: _normalizeText(
+            '${row.es} ${row.gl} ${row.tense} ${row.person} $pairEs $pairGl',
+          ),
+        ),
+      );
+
+      final aggregate = pairAggregates.putIfAbsent(pairKey, PairAggregate.new);
+      aggregate.count += 1;
+      aggregate.parts.addAll(<String>[row.es, row.gl, row.tense, row.person]);
+    }
+
+    const simpleTenses = <String>{
+      'PI-PI', 'II-II', 'EI-EI', 'FI-FI', 'TI-TI',
+      'PS-PS', 'IS-IS', 'FS-FS', 'IA-IA', 'IN-IN',
+    };
+    var legacyBlock = <RawAlignment>[];
+    var legacyPairEs = '';
+    var legacyPairGl = '';
+
+    void flushLegacyBlock() {
+      if (legacyPairEs.isNotEmpty && legacyPairGl.isNotEmpty) {
+        for (final row in legacyBlock) {
+          appendAlignment(row, legacyPairEs, legacyPairGl);
+        }
+      }
+      legacyBlock = <RawAlignment>[];
+      legacyPairEs = '';
+      legacyPairGl = '';
+    }
 
     for (final line in alignmentsRaw.split(RegExp(r'\r?\n'))) {
       if (line.trim().isEmpty) {
@@ -202,40 +259,40 @@ class _VerbExplorerPageState extends State<VerbExplorerPage> {
         continue;
       }
 
-      final formEs = parts[0].trim();
-      final formGl = parts[1].trim();
-      final tense = parts[2].trim();
-      final person = parts[3].trim();
+      final row = RawAlignment(
+        es: parts[0].trim(),
+        gl: parts[1].trim(),
+        tense: parts[2].trim(),
+        person: parts[3].trim(),
+        pairEs: parts.length >= 6 && parts[4].trim().isNotEmpty
+            ? parts[4].trim()
+            : null,
+        pairGl: parts.length >= 6 && parts[5].trim().isNotEmpty
+            ? parts[5].trim()
+            : null,
+      );
 
-      if (tense == 'FN-FN' && person == 'Inf') {
-        currentPairEs = formEs;
-        currentPairGl = formGl;
-      }
-
-      if (currentPairEs.isEmpty || currentPairGl.isEmpty) {
+      if (row.pairEs != null && row.pairGl != null) {
+        flushLegacyBlock();
+        appendAlignment(row, row.pairEs!, row.pairGl!);
         continue;
       }
 
-      final pairKey = _buildPairKey(currentPairEs, currentPairGl);
-      alignments.add(
-        AlignmentRow(
-          es: formEs,
-          gl: formGl,
-          tense: tense,
-          person: person,
-          pairEs: currentPairEs,
-          pairGl: currentPairGl,
-          pairKey: pairKey,
-          searchBlob: _normalizeText(
-            '$formEs $formGl $tense $person $currentPairEs $currentPairGl',
-          ),
-        ),
-      );
-
-      final aggregate = pairAggregates.putIfAbsent(pairKey, PairAggregate.new);
-      aggregate.count += 1;
-      aggregate.parts.addAll(<String>[formEs, formGl, tense, person]);
+      if (row.tense == 'PAIR_ONLY') {
+        flushLegacyBlock();
+        appendAlignment(row, row.es, row.gl);
+        continue;
+      }
+      if (legacyPairEs.isNotEmpty && simpleTenses.contains(row.tense)) {
+        flushLegacyBlock();
+      }
+      legacyBlock.add(row);
+      if (row.tense == 'FN-FN' && row.person == 'Inf') {
+        legacyPairEs = row.es;
+        legacyPairGl = row.gl;
+      }
     }
+    flushLegacyBlock();
 
     final seen = <String>{};
     final pairs = <VerbPair>[];

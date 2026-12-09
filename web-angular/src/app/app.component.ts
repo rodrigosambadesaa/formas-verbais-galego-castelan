@@ -32,6 +32,15 @@ interface PairAggregate {
   parts: string[];
 }
 
+interface RawAlignment {
+  es: string;
+  gl: string;
+  tense: string;
+  person: string;
+  pairEs?: string;
+  pairGl?: string;
+}
+
 @Component({
   selector: 'app-root',
   standalone: true,
@@ -64,6 +73,7 @@ export class AppComponent implements OnInit {
 
   errorMessage = '';
 
+  readonly maxPairs = 300;
   readonly maxRows = 300;
   readonly maxQueryLength = 120;
 
@@ -143,8 +153,24 @@ export class AppComponent implements OnInit {
 
   private parseAlignments(raw: string, pairAggregates: Map<string, PairAggregate>): Alignment[] {
     const out: Alignment[] = [];
-    let currentPairEs = '';
-    let currentPairGl = '';
+    const simpleTenses = new Set([
+      'PI-PI', 'II-II', 'EI-EI', 'FI-FI', 'TI-TI',
+      'PS-PS', 'IS-IS', 'FS-FS', 'IA-IA', 'IN-IN'
+    ]);
+    let legacyBlock: RawAlignment[] = [];
+    let legacyPairEs = '';
+    let legacyPairGl = '';
+
+    const flushLegacyBlock = (): void => {
+      if (legacyPairEs && legacyPairGl) {
+        for (const row of legacyBlock) {
+          this.appendAlignment(out, pairAggregates, row, legacyPairEs, legacyPairGl);
+        }
+      }
+      legacyBlock = [];
+      legacyPairEs = '';
+      legacyPairGl = '';
+    };
 
     for (const line of raw.split(/\r?\n/)) {
       if (!line.trim()) {
@@ -156,43 +182,69 @@ export class AppComponent implements OnInit {
         continue;
       }
 
-      const formEs = parts[0].trim();
-      const formGl = parts[1].trim();
-      const tense = parts[2].trim();
-      const person = parts[3].trim();
+      const row: RawAlignment = {
+        es: parts[0].trim(),
+        gl: parts[1].trim(),
+        tense: parts[2].trim(),
+        person: parts[3].trim(),
+        pairEs: parts[4]?.trim() || undefined,
+        pairGl: parts[5]?.trim() || undefined
+      };
 
-      if (tense === 'FN-FN' && person === 'Inf') {
-        currentPairEs = formEs;
-        currentPairGl = formGl;
-      }
-
-      if (!currentPairEs || !currentPairGl) {
+      if (row.pairEs && row.pairGl) {
+        flushLegacyBlock();
+        this.appendAlignment(out, pairAggregates, row, row.pairEs, row.pairGl);
         continue;
       }
 
-      const pairKey = this.buildPairKey(currentPairEs, currentPairGl);
-      const searchBlob = this.normalizeText(
-        `${formEs} ${formGl} ${tense} ${person} ${currentPairEs} ${currentPairGl}`
-      );
+      if (row.tense === 'PAIR_ONLY') {
+        flushLegacyBlock();
+        this.appendAlignment(out, pairAggregates, row, row.es, row.gl);
+        continue;
+      }
 
-      out.push({
-        es: formEs,
-        gl: formGl,
-        tense,
-        person,
-        pairEs: currentPairEs,
-        pairGl: currentPairGl,
-        pairKey,
-        searchBlob
-      });
+      if (legacyPairEs && simpleTenses.has(row.tense)) {
+        flushLegacyBlock();
+      }
 
-      const aggregate = pairAggregates.get(pairKey) ?? { count: 0, parts: [] };
-      aggregate.count += 1;
-      aggregate.parts.push(formEs, formGl, tense, person);
-      pairAggregates.set(pairKey, aggregate);
+      legacyBlock.push(row);
+      if (row.tense === 'FN-FN' && row.person === 'Inf') {
+        legacyPairEs = row.es;
+        legacyPairGl = row.gl;
+      }
     }
 
+    flushLegacyBlock();
     return out;
+  }
+
+  private appendAlignment(
+    out: Alignment[],
+    pairAggregates: Map<string, PairAggregate>,
+    row: RawAlignment,
+    pairEs: string,
+    pairGl: string
+  ): void {
+    const pairKey = this.buildPairKey(pairEs, pairGl);
+    const searchBlob = this.normalizeText(
+      `${row.es} ${row.gl} ${row.tense} ${row.person} ${pairEs} ${pairGl}`
+    );
+
+    out.push({
+      es: row.es,
+      gl: row.gl,
+      tense: row.tense,
+      person: row.person,
+      pairEs,
+      pairGl,
+      pairKey,
+      searchBlob
+    });
+
+    const aggregate = pairAggregates.get(pairKey) ?? { count: 0, parts: [] };
+    aggregate.count += 1;
+    aggregate.parts.push(row.es, row.gl, row.tense, row.person);
+    pairAggregates.set(pairKey, aggregate);
   }
 
   private buildOptions(values: string[]): string[] {
@@ -343,6 +395,14 @@ export class AppComponent implements OnInit {
 
   get visibleAlignments(): Alignment[] {
     return this.filteredAlignments.slice(0, this.maxRows);
+  }
+
+  get visiblePairs(): VerbPair[] {
+    return this.filteredPairs.slice(0, this.maxPairs);
+  }
+
+  get hiddenPairCount(): number {
+    return Math.max(this.filteredPairs.length - this.visiblePairs.length, 0);
   }
 
   get hiddenAlignmentCount(): number {

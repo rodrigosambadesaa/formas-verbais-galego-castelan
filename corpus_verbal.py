@@ -10,7 +10,8 @@ con columnas:
   3) tipo (opcional, no se usa)
 
 Salida:
-  - TXT con alineaciones: ES<TAB>GL<TAB>TENSE<TAB>PERSON_CODE
+  - TXT con alineaciones:
+    ES<TAB>GL<TAB>TENSE<TAB>PERSON_CODE<TAB>INFINITIVE_ES<TAB>INFINITIVE_GL
   - LOG con incidencias
 """
 
@@ -544,10 +545,15 @@ def align_compound_pair(
                     )
 
 
-def write_outputs(output_path: Path, log_path: Path, rows: List[Tuple[str, str, str, str]], logs: List[str]) -> None:
+def write_outputs(
+    output_path: Path,
+    log_path: Path,
+    rows: List[Tuple[str, str, str, str, str, str]],
+    logs: List[str],
+) -> None:
     # Conserva orden determinista sin duplicados.
     seen = set()
-    unique_rows: List[Tuple[str, str, str, str]] = []
+    unique_rows: List[Tuple[str, str, str, str, str, str]] = []
     for row in rows:
         if row in seen:
             continue
@@ -555,8 +561,11 @@ def write_outputs(output_path: Path, log_path: Path, rows: List[Tuple[str, str, 
         unique_rows.append(row)
 
     with output_path.open("w", encoding="utf-8", newline="") as f:
-        for form_es, form_gl, tense, pcode in unique_rows:
-            f.write(f"{form_es}\t{form_gl}\t{tense}\t{pcode}\n")
+        for form_es, form_gl, tense, pcode, infinitive_es, infinitive_gl in unique_rows:
+            f.write(
+                f"{form_es}\t{form_gl}\t{tense}\t{pcode}"
+                f"\t{infinitive_es}\t{infinitive_gl}\n"
+            )
 
     with log_path.open("w", encoding="utf-8", newline="") as f:
         f.write(f"## LOG ALINEAMENTO ES-GL ({datetime.now().isoformat(timespec='seconds')})\n\n")
@@ -691,7 +700,7 @@ def main() -> int:
             print(f"Archivo de pares: {args.export_pairs}")
         return 0
 
-    rows: List[Tuple[str, str, str, str]] = []
+    rows: List[Tuple[str, str, str, str, str, str]] = []
     logs: List[str] = []
     sub_env = build_subprocess_env()
     conj_cache: Dict[Tuple[str, str], Dict] = {}
@@ -762,16 +771,17 @@ def main() -> int:
             gl_json = conj_cache[(pair.gl.lower(), "gl")]
         except Exception as exc:
             logs.append(f"[!] Error de conjugacion para {pair.es}/{pair.gl}: {exc}")
-            rows.append((pair.es, pair.gl, "PAIR_ONLY", "NA"))
+            rows.append((pair.es, pair.gl, "PAIR_ONLY", "NA", pair.es, pair.gl))
             continue
 
         if int(es_json.get("known", 1)) == 0 or int(gl_json.get("known", 1)) == 0:
             logs.append(f"[!] Verbo desconocido: {pair.es}/{pair.gl}")
-            rows.append((pair.es, pair.gl, "PAIR_ONLY", "NA"))
+            rows.append((pair.es, pair.gl, "PAIR_ONLY", "NA", pair.es, pair.gl))
             continue
 
         es_map = build_tense_map(es_json)
         gl_map = build_tense_map(gl_json)
+        pair_rows: List[Tuple[str, str, str, str]] = []
 
         for tense_es, tense_gl in SIMPLE_TENSE_PAIRS:
             align_simple_pair(
@@ -781,11 +791,11 @@ def main() -> int:
                 tense_gl,
                 pair.es,
                 pair.gl,
-                rows,
+                pair_rows,
                 logs,
             )
 
-        align_infinitivo_conxugado(es_map, gl_map, pair.es, pair.gl, rows, logs)
+        align_infinitivo_conxugado(es_map, gl_map, pair.es, pair.gl, pair_rows, logs)
 
         for tense_es, tense_aux_gl in COMPOUND_TENSE_PAIRS:
             align_compound_pair(
@@ -796,9 +806,11 @@ def main() -> int:
                 tense_aux_gl,
                 pair.es,
                 pair.gl,
-                rows,
+                pair_rows,
                 logs,
             )
+
+        rows.extend((*row, pair.es, pair.gl) for row in pair_rows)
 
         if args.progress_every > 0 and idx % args.progress_every == 0:
             print(

@@ -30,8 +30,10 @@ Este repositorio incluye cuatro interfaces para consultar el corpus:
 ## Instalación rápida (Windows)
 
 ```powershell
-git clone https://github.com
-git clone https://github.com
+git clone https://github.com/rodrigosambadesaa/formas-verbais-galego-castelan.git
+cd .\formas-verbais-galego-castelan
+git clone https://github.com/citiususc/Linguakit.git
+git clone https://github.com/apertium/apertium-spa-glg.git
 ```
 
 Instala los módulos Perl necesarios:
@@ -53,26 +55,31 @@ verbo_es<TAB>verbo_gl<TAB>V
 Ejecución:
 
 ```powershell
-python .\corpus_verbal.py \
-  --input .\verbos-es-gl.txt \
-  --output .\formas_verbais_es_gl.txt \
-  --log .\formas_verbais_es_gl.log \
+python .\corpus_verbal.py `
+  --input .\verbos-es-gl.txt `
+  --output .\formas_verbais_es_gl.txt `
+  --log .\formas_verbais_es_gl.log `
   --linguakit .\Linguakit\linguakit.bat
 ```
 
 ### 2) Modo completo (Apertium)
 
 ```powershell
-python .\corpus_verbal.py \
-  --pair-source apertium \
-  --apertium-dix .\apertium-spa-glg\apertium-spa-glg.spa-glg.dix \
-  --export-pairs .\verbos-es-gl-completo.txt \
-  --output .\formas_verbais_es_gl_completo.txt \
-  --log .\formas_verbais_es_gl_completo.log \
-  --linguakit .\Linguakit\linguakit.bat \
-  --conj-timeout 8 \
+python .\corpus_verbal.py `
+  --pair-source apertium `
+  --apertium-dix .\apertium-spa-glg\apertium-spa-glg.spa-glg.dix `
+  --export-pairs .\verbos-es-gl-completo.txt `
+  --output .\formas_verbais_es_gl_completo.txt `
+  --log .\formas_verbais_es_gl_completo.log `
+  --linguakit .\Linguakit\linguakit.bat `
+  --conj-timeout 8 `
   --workers 12
 ```
+
+Cada alineación se escribe como un TSV de seis columnas: forma ES, forma GL, tiempo, persona,
+infinitivo ES e infinitivo GL. Las dos últimas columnas mantienen la pertenencia de cada forma a
+su par incluso si dos verbos comparten una conjugación idéntica. Los clientes siguen aceptando
+los corpus antiguos de cuatro columnas.
 
 ## Interfaces disponibles
 
@@ -204,6 +211,18 @@ Las cuatro interfaces consumen estos TSV:
 Angular los lee desde `web-angular/src/assets/data/`.
 Flutter los sincroniza a `flutter_app/assets/data/` mediante `tool/sync_assets.ps1`.
 PHP puro y Laravel los leen desde la carpeta de Angular en desarrollo local y los copian dentro de la imagen cuando se construyen en Docker.
+
+## Verificación
+
+El generador y el cliente Angular incluyen pruebas de regresión para el formato del corpus y sus
+filtros. Puedes ejecutar las comprobaciones principales con:
+
+```powershell
+python -m unittest discover -s tests
+cd .\web-angular
+npm test -- --watch=false
+npm run build
+```
 
 ## Qué se sube a GitHub
 
