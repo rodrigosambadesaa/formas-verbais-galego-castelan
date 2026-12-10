@@ -6,6 +6,7 @@ __pycache__
 Linguakit
 apertium-spa-glg
 formas_verbais_es_gl*.txt
+!formas_verbais_es_gl_completo.txt
 formas_verbais_es_gl*.log
 verbos-es-gl-completo.txt
 web-angular/node_modules
@@ -17,3 +18,6 @@ web-laravel/vendor
 web-laravel/node_modules
 web-laravel/storage/logs
 web-laravel/bootstrap/cache/*.php
+web-java/build
+web-java/out
+web-java/target

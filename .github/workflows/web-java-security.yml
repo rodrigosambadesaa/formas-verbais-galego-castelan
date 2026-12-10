@@ -1,0 +1,72 @@
+name: Java web backend CI & OWASP security
+
+on:
+  push:
+    paths:
+      - 'web-java/**'
+      - 'docker-compose.yml'
+      - '.dockerignore'
+      - 'web-angular/src/assets/data/verbos_relacionados.tsv'
+      - 'formas_verbais_es_gl_completo.txt'
+      - '.github/workflows/web-java-security.yml'
+  pull_request:
+    paths:
+      - 'web-java/**'
+      - 'docker-compose.yml'
+      - '.dockerignore'
+      - 'web-angular/src/assets/data/verbos_relacionados.tsv'
+      - 'formas_verbais_es_gl_completo.txt'
+      - '.github/workflows/web-java-security.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-verify:
+    name: Build, test & verify hardened Java web container
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Build hardened Docker image (includes javac -Werror and OWASP test suite)
+        run: docker build --pull --file web-java/Dockerfile --tag verbos-es-gl-java:ci .
+
+      - name: Verify non-root user and Java4Shell mitigation flag
+        run: |
+          docker run --rm --entrypoint sh verbos-es-gl-java:ci -c '
+            test "$(id -u)" = "10001"
+            java -XX:+PrintFlagsFinal -version 2>&1 | grep -E "UseBASE64Intrinsics\s*=\s*false"
+          '
+
+      - name: Smoke-test live container with read-only rootfs and dropped capabilities
+        run: |
+          docker run -d --name web-java-ci \
+            --read-only \
+            --cap-drop=ALL \
+            --security-opt=no-new-privileges:true \
+            --tmpfs /tmp:noexec,nosuid,size=16m \
+            -p 127.0.0.1:28184:8084 \
+            verbos-es-gl-java:ci
+
+          trap 'docker rm -f web-java-ci || true' EXIT
+
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:28184/health | grep -q '"status":"ok"'; then
+              break
+            fi
+            sleep 1
+          done
+
+          curl -fsS http://127.0.0.1:28184/health | grep -q '"status":"ok"'
+          curl -fsSI http://127.0.0.1:28184/ | grep -iq "Content-Security-Policy:.*script-src 'none'"
+          curl -fsSI http://127.0.0.1:28184/ | grep -iq "X-Frame-Options: DENY"
+          curl -fsSI http://127.0.0.1:28184/ | grep -iq "X-Content-Type-Options: nosniff"
+          curl -fsS "http://127.0.0.1:28184/api/alignments?alignmentSearch=falar&limit=5" | grep -q '"matchingAlignments":'
+
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:28184/)" = "405"
+          test "$(curl -s -o /dev/null -w '%{http_code}' --path-as-is http://127.0.0.1:28184/%2e%2e/etc/passwd)" = "400"
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:28184/nonexistent)" = "404"

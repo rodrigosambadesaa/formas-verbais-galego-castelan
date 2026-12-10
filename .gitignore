@@ -27,3 +27,8 @@ flutter_app/assets/data/*.tsv
 
 # Temporary / local debug files
 _inspect.py
+
+# Java build outputs
+web-java/build/
+web-java/out/
+web-java/target/

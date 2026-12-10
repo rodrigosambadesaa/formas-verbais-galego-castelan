@@ -4,14 +4,15 @@ Script y clientes visuales para generar y explorar un corpus alineado de formas 
 
 ## Contexto del proyecto
 
-Este repositorio nace como un proyecto de desarrollo personal, investigación independiente y autoaprendizaje en el ámbito de las tecnologías del lenguaje. Su objetivo es explorar la alineación morfológica verbal y poner en práctica arquitecturas web modernas mediante el despliegue de cuatro interfaces independientes con funcionalidad equivalente.
+Este repositorio nace como un proyecto de desarrollo personal, investigación independiente y autoaprendizaje en el ámbito de las tecnologías del lenguaje. Su objetivo es explorar la alineación morfológica verbal y poner en práctica arquitecturas web modernas mediante el despliegue de cinco interfaces independientes con funcionalidad equivalente.
 
-Este repositorio incluye cuatro interfaces para consultar el corpus:
+Este repositorio incluye cinco interfaces web para consultar el corpus:
 
 - `web-angular/`: cliente Angular.
 - `flutter_app/`: cliente Flutter con salida web dockerizada.
 - `web-php/`: implementación en PHP puro.
 - `web-laravel/`: implementación en Laravel.
+- `web-java/`: implementación con backend en Java 21 puro (cero dependencias externas, endurecido OWASP Top 10).
 
 ## Qué hace el proyecto
 
@@ -19,7 +20,7 @@ Este repositorio incluye cuatro interfaces para consultar el corpus:
 - Conjuga cada verbo en ES y GL mediante LinguaKit.
 - Alinea las formas por tiempo y persona.
 - Genera un fichero TXT final listo para explotación lingüística.
-- Permite navegar el corpus desde cuatro stacks web distintos con una funcionalidad equivalente.
+- Permite navegar el corpus desde cinco stacks web distintos con una funcionalidad equivalente.
 
 ## Requisitos del generador
 
@@ -174,14 +175,27 @@ docker compose up --build web-laravel
 
 Disponible en `http://localhost:28183`.
 
+### Java 21 (OWASP Top 10)
+
+`web-java/` implementa la consulta server-side y una API JSON de solo lectura (`/api/alignments`, `/health`) con Java 21 puro, sin dependencias de terceros, contenedor `read_only` no-root, mitigación Java4Shell y endurecimiento completo frente a OWASP Top 10.
+
+Docker:
+
+```powershell
+docker compose up --build web-java
+```
+
+Disponible en `http://localhost:28184`.
+
 ## Docker Compose completo
 
-El `docker-compose.yml` de la raíz levanta las cuatro interfaces:
+El `docker-compose.yml` de la raíz levanta las cinco interfaces:
 
 - `web-angular` en `http://localhost:28180`
 - `web-flutter` en `http://localhost:28181`
 - `web-php` en `http://localhost:28182`
 - `web-laravel` en `http://localhost:28183`
+- `web-java` en `http://localhost:28184`
 
 Para arrancarlas juntas:
 
@@ -203,14 +217,14 @@ docker compose down
 
 ## Datos que usan las interfaces
 
-Las cuatro interfaces consumen estos TSV:
+Las cinco interfaces consumen estos TSV:
 
 - `verbos_relacionados.tsv`: listado de pares ES-GL.
 - `alineaciones_completas.tsv`: formas alineadas por tiempo y persona.
 
 Angular los lee desde `web-angular/src/assets/data/`.
 Flutter los sincroniza a `flutter_app/assets/data/` mediante `tool/sync_assets.ps1`.
-PHP puro y Laravel los leen desde la carpeta de Angular en desarrollo local y los copian dentro de la imagen cuando se construyen en Docker.
+PHP puro, Laravel y Java los leen desde el repositorio en desarrollo local y los copian dentro de la imagen cuando se construyen en Docker.
 
 ## Verificación
 
@@ -245,7 +259,7 @@ Este repositorio está preparado para subir:
 
 - código fuente del proyecto,
 - documentación,
-- clientes Angular, Flutter, PHP puro y Laravel.
+- clientes Angular, Flutter, PHP puro, Laravel y Java 21.
 
 Y no sube:
 
