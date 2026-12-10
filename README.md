@@ -214,6 +214,21 @@ PHP puro y Laravel los leen desde la carpeta de Angular en desarrollo local y lo
 
 ## Verificación
 
+### Benchmark de rendimiento
+
+El benchmark reproducible de las dos lógicas de alineamiento está documentado
+en [BENCHMARK_FORMAS_VERBAIS.md](BENCHMARK_FORMAS_VERBAIS.md). Ejecuta cinco
+iteraciones por variante y mide tiempo, CPU y pico de memoria:
+
+```bash
+python3 benchmark_formas_verbais.py --iterations 5
+```
+
+En la carga incluida, `corpus_verbal.py` fue más rápido y consumió menos CPU,
+mientras que la lógica original utilizó menos memoria. Las variantes no
+generan exactamente el mismo número de filas, por lo que el informe separa
+rendimiento de corrección y equivalencia lingüística.
+
 El generador y el cliente Angular incluyen pruebas de regresión para el formato del corpus y sus
 filtros. Puedes ejecutar las comprobaciones principales con:
 
@@ -247,3 +262,4 @@ Este proyecto usa recursos de terceros de acceso abierto. Consulta [THIRD_PARTY_
 ## Nota de licencia
 
 Antes de distribuir salidas generadas a gran escala, revisa y cumple las licencias de los recursos externos empleados, ya que este repositorio no los contiene de forma directa.
+
