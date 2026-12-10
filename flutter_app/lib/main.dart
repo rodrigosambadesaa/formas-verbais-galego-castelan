@@ -40,6 +40,8 @@ class VerbPair {
     required this.key,
     required this.es,
     required this.gl,
+    required this.esNorm,
+    required this.glNorm,
     required this.alignmentCount,
     required this.searchBlob,
   });
@@ -47,6 +49,8 @@ class VerbPair {
   final String key;
   final String es;
   final String gl;
+  final String esNorm;
+  final String glNorm;
   final int alignmentCount;
   final String searchBlob;
 }
@@ -59,6 +63,12 @@ class AlignmentRow {
     required this.person,
     required this.pairEs,
     required this.pairGl,
+    required this.esNorm,
+    required this.glNorm,
+    required this.tenseNorm,
+    required this.personNorm,
+    required this.pairEsNorm,
+    required this.pairGlNorm,
     required this.pairKey,
     required this.searchBlob,
   });
@@ -69,6 +79,12 @@ class AlignmentRow {
   final String person;
   final String pairEs;
   final String pairGl;
+  final String esNorm;
+  final String glNorm;
+  final String tenseNorm;
+  final String personNorm;
+  final String pairEsNorm;
+  final String pairGlNorm;
   final String pairKey;
   final String searchBlob;
 }
@@ -114,6 +130,79 @@ class ParsedDataset {
   final bool missingAlignments;
 }
 
+/// Bounded O(N log K) binary max-heap keeping the K smallest elements under [_compare].
+class _TopKCollector<T> {
+  _TopKCollector(this._limit, this._compare);
+
+  final int _limit;
+  final int Function(T a, T b) _compare;
+  final List<T> _heap = <T>[];
+
+  void offer(T item) {
+    if (_limit <= 0) {
+      return;
+    }
+
+    if (_heap.length < _limit) {
+      _heap.add(item);
+      _siftUp(_heap.length - 1);
+      return;
+    }
+
+    if (_compare(item, _heap[0]) >= 0) {
+      return;
+    }
+
+    _heap[0] = item;
+    _siftDown(0);
+  }
+
+  List<T> toSortedList() {
+    final result = List<T>.of(_heap);
+    result.sort(_compare);
+    return result;
+  }
+
+  void _siftUp(int index) {
+    var i = index;
+    while (i > 0) {
+      final parent = (i - 1) >> 1;
+      if (_compare(_heap[i], _heap[parent]) > 0) {
+        final tmp = _heap[i];
+        _heap[i] = _heap[parent];
+        _heap[parent] = tmp;
+        i = parent;
+      } else {
+        break;
+      }
+    }
+  }
+
+  void _siftDown(int index) {
+    var i = index;
+    final len = _heap.length;
+    while (true) {
+      final left = (i << 1) + 1;
+      if (left >= len) {
+        break;
+      }
+      var largest = left;
+      final right = left + 1;
+      if (right < len && _compare(_heap[right], _heap[left]) > 0) {
+        largest = right;
+      }
+      if (_compare(_heap[largest], _heap[i]) > 0) {
+        final tmp = _heap[i];
+        _heap[i] = _heap[largest];
+        _heap[largest] = tmp;
+        i = largest;
+      } else {
+        break;
+      }
+    }
+  }
+}
+
 class VerbExplorerPage extends StatefulWidget {
   const VerbExplorerPage({super.key});
 
@@ -130,9 +219,13 @@ class _VerbExplorerPageState extends State<VerbExplorerPage> {
   bool _missingAlignments = false;
 
   List<VerbPair> _pairs = const <VerbPair>[];
-  List<VerbPair> _filteredPairs = const <VerbPair>[];
+  List<VerbPair> _visiblePairs = const <VerbPair>[];
+  int _totalMatchingPairs = 0;
+
   List<AlignmentRow> _alignments = const <AlignmentRow>[];
-  List<AlignmentRow> _filteredAlignments = const <AlignmentRow>[];
+  List<AlignmentRow> _visibleAlignments = const <AlignmentRow>[];
+  int _totalMatchingAlignments = 0;
+
   List<String> _tenseOptions = const <String>[];
   List<String> _personOptions = const <String>[];
 
@@ -144,7 +237,12 @@ class _VerbExplorerPageState extends State<VerbExplorerPage> {
   AlignmentSortField _alignmentSortField = AlignmentSortField.pairEs;
   SortDirection _alignmentSortDirection = SortDirection.asc;
 
+  static const int _maxPairs = 300;
   static const int _maxRows = 300;
+
+  static final RegExp _controlCharsRegex = RegExp(r'[\u0000-\u001F\u007F]');
+  static final RegExp _whitespaceRegex = RegExp(r'\s+');
+  static final RegExp _lineBreakRegex = RegExp(r'\r?\n');
 
   @override
   void initState() {
@@ -209,7 +307,14 @@ class _VerbExplorerPageState extends State<VerbExplorerPage> {
     final alignments = <AlignmentRow>[];
 
     void appendAlignment(RawAlignment row, String pairEs, String pairGl) {
-      final pairKey = _buildPairKey(pairEs, pairGl);
+      final pairEsNorm = _normalizeText(pairEs);
+      final pairGlNorm = _normalizeText(pairGl);
+      final esNorm = _normalizeText(row.es);
+      final glNorm = _normalizeText(row.gl);
+      final tenseNorm = _normalizeText(row.tense);
+      final personNorm = _normalizeText(row.person);
+      final pairKey = '$pairEsNorm|$pairGlNorm';
+
       alignments.add(
         AlignmentRow(
           es: row.es,
@@ -218,16 +323,20 @@ class _VerbExplorerPageState extends State<VerbExplorerPage> {
           person: row.person,
           pairEs: pairEs,
           pairGl: pairGl,
+          esNorm: esNorm,
+          glNorm: glNorm,
+          tenseNorm: tenseNorm,
+          personNorm: personNorm,
+          pairEsNorm: pairEsNorm,
+          pairGlNorm: pairGlNorm,
           pairKey: pairKey,
-          searchBlob: _normalizeText(
-            '${row.es} ${row.gl} ${row.tense} ${row.person} $pairEs $pairGl',
-          ),
+          searchBlob: '$esNorm $glNorm $tenseNorm $personNorm $pairEsNorm $pairGlNorm',
         ),
       );
 
       final aggregate = pairAggregates.putIfAbsent(pairKey, PairAggregate.new);
       aggregate.count += 1;
-      aggregate.parts.addAll(<String>[row.es, row.gl, row.tense, row.person]);
+      aggregate.parts.addAll(<String>[esNorm, glNorm, tenseNorm, personNorm]);
     }
 
     const simpleTenses = <String>{
@@ -249,7 +358,7 @@ class _VerbExplorerPageState extends State<VerbExplorerPage> {
       legacyPairGl = '';
     }
 
-    for (final line in alignmentsRaw.split(RegExp(r'\r?\n'))) {
+    for (final line in alignmentsRaw.split(_lineBreakRegex)) {
       if (line.trim().isEmpty) {
         continue;
       }
@@ -297,7 +406,7 @@ class _VerbExplorerPageState extends State<VerbExplorerPage> {
     final seen = <String>{};
     final pairs = <VerbPair>[];
 
-    for (final line in pairsRaw.split(RegExp(r'\r?\n'))) {
+    for (final line in pairsRaw.split(_lineBreakRegex)) {
       if (line.trim().isEmpty) {
         continue;
       }
@@ -309,20 +418,27 @@ class _VerbExplorerPageState extends State<VerbExplorerPage> {
 
       final es = parts[0].trim();
       final gl = parts[1].trim();
-      final key = _buildPairKey(es, gl);
+      final esNorm = _normalizeText(es);
+      final glNorm = _normalizeText(gl);
+      final key = '$esNorm|$glNorm';
 
       if (!seen.add(key)) {
         continue;
       }
 
       final aggregate = pairAggregates[key];
+      final partsBlob = (aggregate == null || aggregate.parts.isEmpty)
+          ? ''
+          : ' ${aggregate.parts.join(' ')}';
       pairs.add(
         VerbPair(
           key: key,
           es: es,
           gl: gl,
+          esNorm: esNorm,
+          glNorm: glNorm,
           alignmentCount: aggregate?.count ?? 0,
-          searchBlob: _normalizeText('$es $gl ${aggregate?.parts.join(' ') ?? ''}'),
+          searchBlob: '$esNorm $glNorm$partsBlob',
         ),
       );
     }
@@ -396,52 +512,80 @@ class _VerbExplorerPageState extends State<VerbExplorerPage> {
 
     return buffer
         .toString()
-        .replaceAll(RegExp(r'[\u0000-\u001F\u007F]'), ' ')
-        .replaceAll(RegExp(r'\s+'), ' ')
+        .replaceAll(_controlCharsRegex, ' ')
+        .replaceAll(_whitespaceRegex, ' ')
         .trim()
         .toLowerCase();
   }
 
-  static String _buildPairKey(String es, String gl) => '${_normalizeText(es)}|${_normalizeText(gl)}';
-
   static int _compareText(String a, String b) => _normalizeText(a).compareTo(_normalizeText(b));
 
   List<String> _queryTerms(String raw) {
-    return _normalizeText(raw).split(RegExp(r'\s+')).where((term) => term.isNotEmpty).toList();
+    return _normalizeText(raw).split(_whitespaceRegex).where((term) => term.isNotEmpty).toList();
   }
 
   void _applyPairFilters() {
     final terms = _queryTerms(_pairSearchController.text);
-    final filtered = _pairs
-        .where((pair) => terms.every((term) => pair.searchBlob.contains(term)))
-        .toList()
-      ..sort(_comparePairs);
+    final collector = _TopKCollector<VerbPair>(_maxPairs, _comparePairs);
+    var matches = 0;
+
+    for (final pair in _pairs) {
+      var matched = true;
+      for (final term in terms) {
+        if (!pair.searchBlob.contains(term)) {
+          matched = false;
+          break;
+        }
+      }
+      if (!matched) {
+        continue;
+      }
+      matches += 1;
+      collector.offer(pair);
+    }
 
     setState(() {
-      _filteredPairs = filtered;
+      _totalMatchingPairs = matches;
+      _visiblePairs = collector.toSortedList();
     });
   }
 
   void _applyAlignmentFilters() {
     final terms = _queryTerms(_alignmentSearchController.text);
-    final filtered = _alignments
-        .where((row) {
-          if (_selectedTense != 'ALL' && row.tense != _selectedTense) {
-            return false;
-          }
-          if (_selectedPerson != 'ALL' && row.person != _selectedPerson) {
-            return false;
-          }
-          if (_selectedPair != null && row.pairKey != _selectedPair!.key) {
-            return false;
-          }
-          return terms.every((term) => row.searchBlob.contains(term));
-        })
-        .toList()
-      ..sort(_compareAlignments);
+    final filterTense = _selectedTense != 'ALL';
+    final filterPerson = _selectedPerson != 'ALL';
+    final selectedKey = _selectedPair?.key;
+
+    final collector = _TopKCollector<AlignmentRow>(_maxRows, _compareAlignments);
+    var matches = 0;
+
+    for (final row in _alignments) {
+      if (filterTense && row.tense != _selectedTense) {
+        continue;
+      }
+      if (filterPerson && row.person != _selectedPerson) {
+        continue;
+      }
+      if (selectedKey != null && row.pairKey != selectedKey) {
+        continue;
+      }
+      var matched = true;
+      for (final term in terms) {
+        if (!row.searchBlob.contains(term)) {
+          matched = false;
+          break;
+        }
+      }
+      if (!matched) {
+        continue;
+      }
+      matches += 1;
+      collector.offer(row);
+    }
 
     setState(() {
-      _filteredAlignments = filtered;
+      _totalMatchingAlignments = matches;
+      _visibleAlignments = collector.toSortedList();
     });
   }
 
@@ -456,50 +600,60 @@ class _VerbExplorerPageState extends State<VerbExplorerPage> {
         }
         break;
       case PairSortField.es:
-        final diff = _compareText(a.es, b.es) * factor;
+        final diff = a.esNorm.compareTo(b.esNorm) * factor;
         if (diff != 0) {
           return diff;
         }
         break;
       case PairSortField.gl:
-        final diff = _compareText(a.gl, b.gl) * factor;
+        final diff = a.glNorm.compareTo(b.glNorm) * factor;
         if (diff != 0) {
           return diff;
         }
         break;
     }
 
-    return _compareText(a.es, b.es) != 0 ? _compareText(a.es, b.es) : _compareText(a.gl, b.gl);
+    final esTie = a.esNorm.compareTo(b.esNorm);
+    return esTie != 0 ? esTie : a.glNorm.compareTo(b.glNorm);
   }
 
   int _compareAlignments(AlignmentRow a, AlignmentRow b) {
     final factor = _alignmentSortDirection == SortDirection.asc ? 1 : -1;
-    final diff = _compareText(_alignmentField(a, _alignmentSortField), _alignmentField(b, _alignmentSortField)) *
+    final diff = _alignmentNormField(a, _alignmentSortField)
+            .compareTo(_alignmentNormField(b, _alignmentSortField)) *
         factor;
 
     if (diff != 0) {
       return diff;
     }
 
-    return _compareText(a.pairEs, b.pairEs) != 0
-        ? _compareText(a.pairEs, b.pairEs)
-        : _compareText(a.es, b.es);
+    var cmp = a.pairEsNorm.compareTo(b.pairEsNorm);
+    if (cmp != 0) return cmp;
+    cmp = a.pairGlNorm.compareTo(b.pairGlNorm);
+    if (cmp != 0) return cmp;
+    cmp = a.tenseNorm.compareTo(b.tenseNorm);
+    if (cmp != 0) return cmp;
+    cmp = a.personNorm.compareTo(b.personNorm);
+    if (cmp != 0) return cmp;
+    cmp = a.esNorm.compareTo(b.esNorm);
+    if (cmp != 0) return cmp;
+    return a.glNorm.compareTo(b.glNorm);
   }
 
-  String _alignmentField(AlignmentRow row, AlignmentSortField field) {
+  String _alignmentNormField(AlignmentRow row, AlignmentSortField field) {
     switch (field) {
       case AlignmentSortField.pairEs:
-        return row.pairEs;
+        return row.pairEsNorm;
       case AlignmentSortField.pairGl:
-        return row.pairGl;
+        return row.pairGlNorm;
       case AlignmentSortField.es:
-        return row.es;
+        return row.esNorm;
       case AlignmentSortField.gl:
-        return row.gl;
+        return row.glNorm;
       case AlignmentSortField.tense:
-        return row.tense;
+        return row.tenseNorm;
       case AlignmentSortField.person:
-        return row.person;
+        return row.personNorm;
     }
   }
 
@@ -526,8 +680,8 @@ class _VerbExplorerPageState extends State<VerbExplorerPage> {
 
   @override
   Widget build(BuildContext context) {
-    final visibleAlignments = _filteredAlignments.take(_maxRows).toList();
-    final hiddenCount = math.max(_filteredAlignments.length - visibleAlignments.length, 0);
+    final visibleAlignments = _visibleAlignments;
+    final hiddenCount = math.max(_totalMatchingAlignments - visibleAlignments.length, 0);
 
     return Scaffold(
       body: DecoratedBox(
@@ -638,7 +792,7 @@ class _VerbExplorerPageState extends State<VerbExplorerPage> {
             children: <Widget>[
               _buildStatCard(_pairs.length, 'Pares de infinitivos'),
               _buildStatCard(_alignments.length, 'Formas alineadas'),
-              _buildStatCard(_filteredAlignments.length, 'Resultados activos'),
+              _buildStatCard(_totalMatchingAlignments, 'Resultados activos'),
             ],
           ),
         ],
@@ -670,6 +824,8 @@ class _VerbExplorerPageState extends State<VerbExplorerPage> {
   }
 
   Widget _buildPairsPanel() {
+    final hiddenPairCount = math.max(_totalMatchingPairs - _visiblePairs.length, 0);
+
     return _Panel(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -679,7 +835,7 @@ class _VerbExplorerPageState extends State<VerbExplorerPage> {
           Text(
             _pairSearchController.text.trim().isEmpty
                 ? '${_pairs.length} pares disponibles'
-                : '${_filteredPairs.length} pares coinciden',
+                : '$_totalMatchingPairs pares coinciden',
             style: const TextStyle(color: Color(0xFF9BB2D0)),
           ),
           const SizedBox(height: 16),
@@ -732,13 +888,13 @@ class _VerbExplorerPageState extends State<VerbExplorerPage> {
           const SizedBox(height: 16),
           SizedBox(
             height: 520,
-            child: _filteredPairs.isEmpty
+            child: _visiblePairs.isEmpty
                 ? const Center(child: Text('No hay pares que coincidan con la búsqueda actual.'))
                 : ListView.separated(
-                    itemCount: _filteredPairs.length,
+                    itemCount: _visiblePairs.length,
                     separatorBuilder: (_, __) => const SizedBox(height: 8),
                     itemBuilder: (context, index) {
-                      final pair = _filteredPairs[index];
+                      final pair = _visiblePairs[index];
                       final active = _selectedPair?.key == pair.key;
                       return InkWell(
                         borderRadius: BorderRadius.circular(18),
@@ -778,6 +934,14 @@ class _VerbExplorerPageState extends State<VerbExplorerPage> {
                     },
                   ),
           ),
+          if (hiddenPairCount > 0)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Text(
+                'Hay $hiddenPairCount pares adicionales. Refina la búsqueda para verlos.',
+                style: const TextStyle(color: Color(0xFF93C5FD)),
+              ),
+            ),
         ],
       ),
     );
@@ -791,7 +955,7 @@ class _VerbExplorerPageState extends State<VerbExplorerPage> {
           Text('Formas verbales alineadas', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 4),
           Text(
-            'Mostrando ${visibleAlignments.length} de ${_filteredAlignments.length} resultados',
+            'Mostrando ${visibleAlignments.length} de $_totalMatchingAlignments resultados',
             style: const TextStyle(color: Color(0xFF9BB2D0)),
           ),
           const SizedBox(height: 16),

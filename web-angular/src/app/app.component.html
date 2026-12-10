@@ -25,7 +25,7 @@
                 <span>Formas alineadas</span>
             </article>
             <article>
-                <strong>{{ filteredAlignments.length | number }}</strong>
+                <strong>{{ totalMatchingAlignments | number }}</strong>
                 <span>Resultados activos</span>
             </article>
         </div>
@@ -77,7 +77,7 @@
                     <span class="pair-list__count">{{ pair.alignmentCount | number }} formas</span>
                 </li>
             </ul>
-            <p class="status" *ngIf="!loadingPairs && !filteredPairs.length">
+            <p class="status" *ngIf="!loadingPairs && !totalMatchingPairs">
                 No hay pares que coincidan con la búsqueda actual.
             </p>
             <p class="status status--info" *ngIf="hiddenPairCount">
@@ -90,7 +90,7 @@
                 <div>
                     <h2>Formas verbales alineadas</h2>
                     <small>
-                        Mostrando {{ visibleAlignments.length | number }} de {{ filteredAlignments.length | number }}
+                        Mostrando {{ visibleAlignments.length | number }} de {{ totalMatchingAlignments | number }}
                         resultados
                     </small>
                 </div>
@@ -124,7 +124,7 @@
                 No se encontró `assets/data/alineaciones_completas.tsv`. Puedes copiarlo para habilitar la búsqueda
                 completa.
             </p>
-            <p class="status" *ngIf="!loadingAlignments && alignments.length && !filteredAlignments.length">
+            <p class="status" *ngIf="!loadingAlignments && alignments.length && !totalMatchingAlignments">
                 No hay formas alineadas que coincidan con los filtros seleccionados.
             </p>
             <p class="status status--info" *ngIf="hiddenAlignmentCount">

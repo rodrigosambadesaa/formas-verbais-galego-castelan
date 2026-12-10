@@ -22,11 +22,11 @@ class CorpusController extends Controller
             : 'pairEs';
         $alignmentSortDirection = $request->string('alignmentSortDirection', 'asc')->value() === 'desc' ? 'desc' : 'asc';
 
-        $pairSearch = $request->string('pairSearch')->value();
-        $alignmentSearch = $request->string('alignmentSearch')->value();
+        $pairSearch = mb_substr($request->string('pairSearch')->value(), 0, 120, 'UTF-8');
+        $alignmentSearch = mb_substr($request->string('alignmentSearch')->value(), 0, 120, 'UTF-8');
         $selectedTense = $request->string('tense', 'ALL')->value();
         $selectedPerson = $request->string('person', 'ALL')->value();
-        $selectedPairKey = $request->string('selectedPair')->value();
+        $selectedPairKey = mb_substr($request->string('selectedPair')->value(), 0, 160, 'UTF-8');
 
         $errorMessage = '';
         $dataset = null;
@@ -37,9 +37,11 @@ class CorpusController extends Controller
             $errorMessage = $throwable->getMessage();
         }
 
-        $pairs = [];
-        $alignments = [];
+        $visiblePairs = [];
+        $matchingPairCount = 0;
+        $hiddenPairCount = 0;
         $visibleAlignments = [];
+        $matchingAlignmentCount = 0;
         $selectedPair = null;
         $tenseOptions = [];
         $personOptions = [];
@@ -47,111 +49,38 @@ class CorpusController extends Controller
         $missingAlignments = true;
 
         if ($dataset !== null) {
-            $pairs = $dataset['pairs'];
-            $alignments = $dataset['alignments'];
             $tenseOptions = $dataset['tenseOptions'];
             $personOptions = $dataset['personOptions'];
             $missingAlignments = $dataset['missingAlignments'];
 
-            $pairTerms = $this->terms($repository, $pairSearch);
-            $pairs = array_values(array_filter($pairs, static function (array $pair) use ($pairTerms): bool {
-                foreach ($pairTerms as $term) {
-                    if (!str_contains($pair['searchBlob'], $term)) {
-                        return false;
-                    }
-                }
+            $result = $repository->query(
+                $dataset,
+                $pairSearch,
+                $alignmentSearch,
+                $selectedTense,
+                $selectedPerson,
+                $selectedPairKey,
+                $pairSortField,
+                $pairSortDirection,
+                $alignmentSortField,
+                $alignmentSortDirection,
+            );
 
-                return true;
-            }));
-
-            usort($pairs, function (array $a, array $b) use ($pairSortField, $pairSortDirection, $repository): int {
-                $factor = $pairSortDirection === 'asc' ? 1 : -1;
-                if ($pairSortField === 'alignmentCount') {
-                    $diff = ($a['alignmentCount'] <=> $b['alignmentCount']) * $factor;
-                    if ($diff !== 0) {
-                        return $diff;
-                    }
-                } else {
-                    $diff = $repository->compareText($a[$pairSortField], $b[$pairSortField]) * $factor;
-                    if ($diff !== 0) {
-                        return $diff;
-                    }
-                }
-
-                return $repository->compareText($a['es'], $b['es']) ?: $repository->compareText($a['gl'], $b['gl']);
-            });
-
-            foreach ($dataset['pairs'] as $pair) {
-                if ($pair['key'] === $selectedPairKey) {
-                    $selectedPair = $pair;
-                    break;
-                }
-            }
-
-            $alignmentTerms = $this->terms($repository, $alignmentSearch);
-            $usesDefaultAlignmentView = $selectedTense === 'ALL'
-                && $selectedPerson === 'ALL'
-                && $selectedPair === null
-                && $alignmentTerms === []
-                && $alignmentSortField === 'pairEs'
-                && $alignmentSortDirection === 'asc';
-
-            if ($usesDefaultAlignmentView) {
-                $alignments = $dataset['alignments'];
-                $visibleAlignments = array_slice($alignments, 0, 300);
-                $hiddenCount = max(count($alignments) - count($visibleAlignments), 0);
-            } else {
-                $alignments = array_values(array_filter($alignments, static function (array $row) use (
-                    $selectedTense,
-                    $selectedPerson,
-                    $selectedPair,
-                    $alignmentTerms
-                ): bool {
-                    if ($selectedTense !== 'ALL' && $row['tense'] !== $selectedTense) {
-                        return false;
-                    }
-
-                    if ($selectedPerson !== 'ALL' && $row['person'] !== $selectedPerson) {
-                        return false;
-                    }
-
-                    if ($selectedPair !== null && $row['pairKey'] !== $selectedPair['key']) {
-                        return false;
-                    }
-
-                    foreach ($alignmentTerms as $term) {
-                        if (!str_contains($row['searchBlob'], $term)) {
-                            return false;
-                        }
-                    }
-
-                    return true;
-                }));
-
-                usort($alignments, function (array $a, array $b) use ($alignmentSortField, $alignmentSortDirection, $repository): int {
-                    $factor = $alignmentSortDirection === 'asc' ? 1 : -1;
-                    $diff = $repository->compareText($a[$alignmentSortField], $b[$alignmentSortField]) * $factor;
-                    if ($diff !== 0) {
-                        return $diff;
-                    }
-
-                    return $repository->compareText($a['pairEs'], $b['pairEs'])
-                        ?: $repository->compareText($a['pairGl'], $b['pairGl'])
-                        ?: $repository->compareText($a['tense'], $b['tense'])
-                        ?: $repository->compareText($a['person'], $b['person'])
-                        ?: $repository->compareText($a['es'], $b['es'])
-                        ?: $repository->compareText($a['gl'], $b['gl']);
-                });
-
-                $visibleAlignments = array_slice($alignments, 0, 300);
-                $hiddenCount = max(count($alignments) - count($visibleAlignments), 0);
-            }
+            $matchingPairCount = $result['matchingPairCount'];
+            $visiblePairs = $result['visiblePairs'];
+            $hiddenPairCount = $result['hiddenPairCount'];
+            $selectedPair = $result['selectedPair'];
+            $matchingAlignmentCount = $result['matchingAlignmentCount'];
+            $visibleAlignments = $result['visibleAlignments'];
+            $hiddenCount = $result['hiddenAlignmentCount'];
         }
 
         return view('corpus', [
             'dataset' => $dataset,
-            'pairs' => $pairs,
-            'alignments' => $alignments,
+            'pairs' => $visiblePairs,
+            'matchingPairCount' => $matchingPairCount,
+            'hiddenPairCount' => $hiddenPairCount,
+            'matchingAlignmentCount' => $matchingAlignmentCount,
             'visibleAlignments' => $visibleAlignments,
             'hiddenCount' => $hiddenCount,
             'selectedPair' => $selectedPair,
@@ -169,15 +98,5 @@ class CorpusController extends Controller
             'missingAlignments' => $missingAlignments,
             'errorMessage' => $errorMessage,
         ]);
-    }
-
-    private function terms(CorpusRepository $repository, string $value): array
-    {
-        $normalized = $repository->normalizeText($value);
-        if ($normalized === '') {
-            return [];
-        }
-
-        return array_values(array_filter(explode(' ', $normalized)));
     }
 }

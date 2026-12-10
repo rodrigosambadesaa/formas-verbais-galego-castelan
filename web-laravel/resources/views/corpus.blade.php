@@ -37,9 +37,9 @@
         <h1>Buscador total de formas verbales en Laravel</h1>
         <p>La misma consulta integral del corpus, servida desde Laravel con filtros, ordenación y cache de lectura.</p>
         <div class="stats">
-            <article><strong>{{ number_format(count($dataset['pairs'] ?? []), 0, ',', '.') }}</strong><div class="muted">Pares de infinitivos</div></article>
-            <article><strong>{{ number_format(count($dataset['alignments'] ?? []), 0, ',', '.') }}</strong><div class="muted">Formas alineadas</div></article>
-            <article><strong>{{ number_format(count($alignments), 0, ',', '.') }}</strong><div class="muted">Resultados activos</div></article>
+            <article><strong>{{ number_format((int) ($dataset['totalPairs'] ?? 0), 0, ',', '.') }}</strong><div class="muted">Pares de infinitivos</div></article>
+            <article><strong>{{ number_format((int) ($dataset['totalAlignments'] ?? 0), 0, ',', '.') }}</strong><div class="muted">Formas alineadas</div></article>
+            <article><strong>{{ number_format($matchingAlignmentCount, 0, ',', '.') }}</strong><div class="muted">Resultados activos</div></article>
         </div>
     </section>
 
@@ -48,7 +48,7 @@
             <header>
                 <div>
                     <h2>Pares relacionados</h2>
-                    <small>{{ $pairSearch !== '' ? number_format(count($pairs), 0, ',', '.') . ' pares coinciden' : number_format(count($dataset['pairs'] ?? []), 0, ',', '.') . ' pares disponibles' }}</small>
+                    <small>{{ $pairSearch !== '' ? number_format($matchingPairCount, 0, ',', '.') . ' pares coinciden' : number_format((int) ($dataset['totalPairs'] ?? 0), 0, ',', '.') . ' pares disponibles' }}</small>
                 </div>
                 @if($selectedPair)
                     <span class="pill">{{ $selectedPair['es'] }} → {{ $selectedPair['gl'] }}</span>
@@ -61,7 +61,7 @@
                 <input type="hidden" name="person" value="{{ $selectedPerson }}">
                 <input type="hidden" name="alignmentSortField" value="{{ $alignmentSortField }}">
                 <input type="hidden" name="alignmentSortDirection" value="{{ $alignmentSortDirection }}">
-                <input type="text" name="pairSearch" value="{{ $pairSearch }}" placeholder="Buscar infinitivo o cualquier forma ES/GL">
+                <input type="text" name="pairSearch" maxlength="120" value="{{ $pairSearch }}" placeholder="Buscar infinitivo o cualquier forma ES/GL">
                 <div class="controls-inline">
                     <select name="pairSortField">
                         <option value="es" @selected($pairSortField === 'es')>Ordenar por ES</option>
@@ -102,6 +102,9 @@
                     @empty
                         <p class="status">No hay pares que coincidan con la búsqueda actual.</p>
                     @endforelse
+                    @if($hiddenPairCount > 0)
+                        <p class="status">Hay {{ number_format($hiddenPairCount, 0, ',', '.') }} pares adicionales. Refina la búsqueda para verlos.</p>
+                    @endif
                 </div>
             @endif
         </aside>
@@ -110,7 +113,7 @@
             <header>
                 <div>
                     <h2>Formas verbales alineadas</h2>
-                    <small>Mostrando {{ number_format(count($visibleAlignments), 0, ',', '.') }} de {{ number_format(count($alignments), 0, ',', '.') }} resultados</small>
+                    <small>Mostrando {{ number_format(count($visibleAlignments), 0, ',', '.') }} de {{ number_format($matchingAlignmentCount, 0, ',', '.') }} resultados</small>
                 </div>
                 <span class="muted">Orden {{ $alignmentSortDirection === 'asc' ? 'ascendente' : 'descendente' }} por {{ $alignmentSortField }}</span>
             </header>
@@ -122,7 +125,7 @@
                 <input type="hidden" name="pairSortDirection" value="{{ $pairSortDirection }}">
                 <input type="hidden" name="alignmentSortField" value="{{ $alignmentSortField }}">
                 <input type="hidden" name="alignmentSortDirection" value="{{ $alignmentSortDirection }}">
-                <input type="text" name="alignmentSearch" value="{{ $alignmentSearch }}" placeholder="Buscar forma, tiempo, persona o infinitivo">
+                <input type="text" name="alignmentSearch" maxlength="120" value="{{ $alignmentSearch }}" placeholder="Buscar forma, tiempo, persona o infinitivo">
                 <select name="tense">
                     <option value="ALL">Todos los tiempos</option>
                     @foreach($tenseOptions as $option)
@@ -150,7 +153,7 @@
 
             @if($missingAlignments)
                 <p class="status">No se encontró `alineaciones_completas.tsv`. La búsqueda completa de formas está deshabilitada.</p>
-            @elseif($alignments === [])
+            @elseif($matchingAlignmentCount === 0)
                 <p class="status">No hay formas alineadas que coincidan con los filtros seleccionados.</p>
             @endif
 

@@ -16,6 +16,7 @@ flutter_app/build
 flutter_app/.idea
 web-laravel/vendor
 web-laravel/node_modules
+web-laravel/.env
 web-laravel/storage/logs
 web-laravel/bootstrap/cache/*.php
 web-java/build

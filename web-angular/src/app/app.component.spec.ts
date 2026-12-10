@@ -12,6 +12,12 @@ interface TestAlignment {
   person: string;
   pairEs: string;
   pairGl: string;
+  esNorm: string;
+  glNorm: string;
+  tenseNorm: string;
+  personNorm: string;
+  pairEsNorm: string;
+  pairGlNorm: string;
   pairKey: string;
   searchBlob: string;
 }
@@ -84,8 +90,29 @@ describe('AppComponent', () => {
     component.applyAlignmentFilters();
 
     expect(component.alignmentSearch).toBe('  AMO  ');
+    expect(component.totalMatchingAlignments).toBe(1);
     expect(component.filteredAlignments).toEqual([
       jasmine.objectContaining({ es: 'amó', gl: 'amou', pairEs: 'amar', pairGl: 'amar' })
     ]);
+  });
+
+  it('caps visible alignments with top-K sorting and reports hidden counts', () => {
+    const lines: string[] = [];
+    for (let i = 350; i >= 1; i--) {
+      const code = String(i).padStart(3, '0');
+      lines.push(`forma${code}\tfgl${code}\tPI-PI\t1S\tverbo${code}\tvgl${code}`);
+    }
+    component.alignments = parseAlignments(lines.join('\n'));
+    component.applyAlignmentFilters();
+
+    expect(component.totalMatchingAlignments).toBe(350);
+    expect(component.visibleAlignments.length).toBe(component.maxRows);
+    expect(component.hiddenAlignmentCount).toBe(50);
+    expect(component.visibleAlignments[0].pairEs).toBe('verbo001');
+    expect(component.visibleAlignments[299].pairEs).toBe('verbo300');
+
+    component.setAlignmentSort('pairEs');
+    expect(component.visibleAlignments[0].pairEs).toBe('verbo350');
+    expect(component.visibleAlignments[299].pairEs).toBe('verbo051');
   });
 });

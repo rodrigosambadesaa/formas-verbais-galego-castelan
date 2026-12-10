@@ -15,8 +15,9 @@ RUN a2enmod rewrite \
     && echo "memory_limit=512M" > /usr/local/etc/php/conf.d/memory-limit.ini \
     && echo "ServerName localhost" > /etc/apache2/conf-available/servername.conf \
     && a2enconf servername \
-    && mkdir -p /var/www/app/storage/framework/cache /var/www/app/storage/framework/views /var/www/app/storage/framework/sessions /var/www/app/bootstrap/cache \
-    && chown -R www-data:www-data /var/www/app/storage /var/www/app/bootstrap/cache
+    && mkdir -p /var/www/app/storage/framework/cache /var/www/app/storage/framework/corpus-cache /var/www/app/storage/framework/views /var/www/app/storage/framework/sessions /var/www/app/bootstrap/cache \
+    && chown -R www-data:www-data /var/www/app/storage /var/www/app/bootstrap/cache \
+    && chmod -R ug+rwx /var/www/app/storage /var/www/app/bootstrap/cache
 
 ENV APP_ENV=production \
     APP_DEBUG=false \

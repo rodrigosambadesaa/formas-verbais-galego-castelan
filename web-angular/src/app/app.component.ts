@@ -12,6 +12,8 @@ interface VerbPair {
   key: string;
   es: string;
   gl: string;
+  esNorm: string;
+  glNorm: string;
   alignmentCount: number;
   searchBlob: string;
 }
@@ -23,6 +25,12 @@ interface Alignment {
   person: string;
   pairEs: string;
   pairGl: string;
+  esNorm: string;
+  glNorm: string;
+  tenseNorm: string;
+  personNorm: string;
+  pairEsNorm: string;
+  pairGlNorm: string;
   pairKey: string;
   searchBlob: string;
 }
@@ -39,6 +47,80 @@ interface RawAlignment {
   person: string;
   pairEs?: string;
   pairGl?: string;
+}
+
+/**
+ * Bounded O(N log K) binary max-heap keeping the K smallest elements under `compare`.
+ */
+class TopKCollector<T> {
+  private readonly heap: T[] = [];
+
+  constructor(
+    private readonly limit: number,
+    private readonly compare: (a: T, b: T) => number
+  ) {}
+
+  offer(item: T): void {
+    if (this.limit <= 0) {
+      return;
+    }
+
+    if (this.heap.length < this.limit) {
+      this.heap.push(item);
+      this.siftUp(this.heap.length - 1);
+      return;
+    }
+
+    if (this.compare(item, this.heap[0]) >= 0) {
+      return;
+    }
+
+    this.heap[0] = item;
+    this.siftDown(0);
+  }
+
+  toSortedArray(): T[] {
+    return this.heap.slice().sort(this.compare);
+  }
+
+  private siftUp(index: number): void {
+    let i = index;
+    while (i > 0) {
+      const parent = (i - 1) >> 1;
+      if (this.compare(this.heap[i], this.heap[parent]) > 0) {
+        const tmp = this.heap[i];
+        this.heap[i] = this.heap[parent];
+        this.heap[parent] = tmp;
+        i = parent;
+      } else {
+        break;
+      }
+    }
+  }
+
+  private siftDown(index: number): void {
+    let i = index;
+    const len = this.heap.length;
+    while (true) {
+      const left = (i << 1) + 1;
+      if (left >= len) {
+        break;
+      }
+      let largest = left;
+      const right = left + 1;
+      if (right < len && this.compare(this.heap[right], this.heap[left]) > 0) {
+        largest = right;
+      }
+      if (this.compare(this.heap[largest], this.heap[i]) > 0) {
+        const tmp = this.heap[i];
+        this.heap[i] = this.heap[largest];
+        this.heap[largest] = tmp;
+        i = largest;
+      } else {
+        break;
+      }
+    }
+  }
 }
 
 @Component({
@@ -64,9 +146,11 @@ export class AppComponent implements OnInit {
 
   pairs: VerbPair[] = [];
   filteredPairs: VerbPair[] = [];
+  totalMatchingPairs = 0;
 
   alignments: Alignment[] = [];
   filteredAlignments: Alignment[] = [];
+  totalMatchingAlignments = 0;
 
   tenseOptions: string[] = [];
   personOptions: string[] = [];
@@ -130,21 +214,24 @@ export class AppComponent implements OnInit {
 
       const cleanEs = es.trim();
       const cleanGl = gl.trim();
-      const key = this.buildPairKey(cleanEs, cleanGl);
+      const esNorm = this.normalizeText(cleanEs);
+      const glNorm = this.normalizeText(cleanGl);
+      const key = `${esNorm}|${glNorm}`;
       if (seen.has(key)) {
         continue;
       }
 
       seen.add(key);
       const aggregate = pairAggregates.get(key);
+      const partsBlob = aggregate && aggregate.parts.length > 0 ? ` ${aggregate.parts.join(' ')}` : '';
       out.push({
         key,
         es: cleanEs,
         gl: cleanGl,
+        esNorm,
+        glNorm,
         alignmentCount: aggregate?.count ?? 0,
-        searchBlob: this.normalizeText(
-          `${cleanEs} ${cleanGl} ${aggregate?.parts.join(' ') ?? ''}`
-        )
+        searchBlob: `${esNorm} ${glNorm}${partsBlob}`
       });
     }
 
@@ -225,10 +312,14 @@ export class AppComponent implements OnInit {
     pairEs: string,
     pairGl: string
   ): void {
-    const pairKey = this.buildPairKey(pairEs, pairGl);
-    const searchBlob = this.normalizeText(
-      `${row.es} ${row.gl} ${row.tense} ${row.person} ${pairEs} ${pairGl}`
-    );
+    const pairEsNorm = this.normalizeText(pairEs);
+    const pairGlNorm = this.normalizeText(pairGl);
+    const esNorm = this.normalizeText(row.es);
+    const glNorm = this.normalizeText(row.gl);
+    const tenseNorm = this.normalizeText(row.tense);
+    const personNorm = this.normalizeText(row.person);
+    const pairKey = `${pairEsNorm}|${pairGlNorm}`;
+    const searchBlob = `${esNorm} ${glNorm} ${tenseNorm} ${personNorm} ${pairEsNorm} ${pairGlNorm}`;
 
     out.push({
       es: row.es,
@@ -237,22 +328,24 @@ export class AppComponent implements OnInit {
       person: row.person,
       pairEs,
       pairGl,
+      esNorm,
+      glNorm,
+      tenseNorm,
+      personNorm,
+      pairEsNorm,
+      pairGlNorm,
       pairKey,
       searchBlob
     });
 
     const aggregate = pairAggregates.get(pairKey) ?? { count: 0, parts: [] };
     aggregate.count += 1;
-    aggregate.parts.push(row.es, row.gl, row.tense, row.person);
+    aggregate.parts.push(esNorm, glNorm, tenseNorm, personNorm);
     pairAggregates.set(pairKey, aggregate);
   }
 
   private buildOptions(values: string[]): string[] {
-    return [...new Set(values)].sort((a, b) => this.compareText(a, b));
-  }
-
-  private buildPairKey(es: string, gl: string): string {
-    return `${this.normalizeText(es)}|${this.normalizeText(gl)}`;
+    return [...new Set(values)].sort((a, b) => this.compareNorm(this.normalizeText(a), this.normalizeText(b)));
   }
 
   private normalizeText(raw: string): string {
@@ -269,8 +362,8 @@ export class AppComponent implements OnInit {
     return this.normalizeText(raw).slice(0, this.maxQueryLength);
   }
 
-  private compareText(a: string, b: string): number {
-    return a.localeCompare(b, 'es', { sensitivity: 'base' });
+  private compareNorm(a: string, b: string): number {
+    return a < b ? -1 : a > b ? 1 : 0;
   }
 
   private directionFactor(direction: SortDirection): number {
@@ -320,32 +413,65 @@ export class AppComponent implements OnInit {
 
   private applyPairFilters(): void {
     const terms = this.normalizeQuery(this.pairSearch).split(/\s+/).filter(Boolean);
+    const collector = new TopKCollector<VerbPair>(this.maxPairs, (a, b) => this.comparePairs(a, b));
+    let matches = 0;
 
-    this.filteredPairs = this.pairs
-      .filter((pair) => terms.every((term) => pair.searchBlob.includes(term)))
-      .sort((a, b) => this.comparePairs(a, b));
+    for (let i = 0; i < this.pairs.length; i++) {
+      const pair = this.pairs[i];
+      let matched = true;
+      for (let t = 0; t < terms.length; t++) {
+        if (!pair.searchBlob.includes(terms[t])) {
+          matched = false;
+          break;
+        }
+      }
+      if (!matched) {
+        continue;
+      }
+      matches += 1;
+      collector.offer(pair);
+    }
+
+    this.totalMatchingPairs = matches;
+    this.filteredPairs = collector.toSortedArray();
   }
 
   applyAlignmentFilters(): void {
     const terms = this.normalizeQuery(this.alignmentSearch).split(/\s+/).filter(Boolean);
+    const filterTense = this.selectedTense !== 'ALL';
+    const filterPerson = this.selectedPerson !== 'ALL';
+    const selectedKey = this.selectedPair ? this.selectedPair.key : null;
 
-    this.filteredAlignments = this.alignments
-      .filter((row) => {
-        if (this.selectedTense !== 'ALL' && row.tense !== this.selectedTense) {
-          return false;
+    const collector = new TopKCollector<Alignment>(this.maxRows, (a, b) => this.compareAlignments(a, b));
+    let matches = 0;
+
+    for (let i = 0; i < this.alignments.length; i++) {
+      const row = this.alignments[i];
+      if (filterTense && row.tense !== this.selectedTense) {
+        continue;
+      }
+      if (filterPerson && row.person !== this.selectedPerson) {
+        continue;
+      }
+      if (selectedKey !== null && row.pairKey !== selectedKey) {
+        continue;
+      }
+      let matched = true;
+      for (let t = 0; t < terms.length; t++) {
+        if (!row.searchBlob.includes(terms[t])) {
+          matched = false;
+          break;
         }
+      }
+      if (!matched) {
+        continue;
+      }
+      matches += 1;
+      collector.offer(row);
+    }
 
-        if (this.selectedPerson !== 'ALL' && row.person !== this.selectedPerson) {
-          return false;
-        }
-
-        if (this.selectedPair && row.pairKey !== this.selectedPair.key) {
-          return false;
-        }
-
-        return terms.every((term) => row.searchBlob.includes(term));
-      })
-      .sort((a, b) => this.compareAlignments(a, b));
+    this.totalMatchingAlignments = matches;
+    this.filteredAlignments = collector.toSortedArray();
   }
 
   private comparePairs(a: VerbPair, b: VerbPair): number {
@@ -356,32 +482,57 @@ export class AppComponent implements OnInit {
       if (countDiff !== 0) {
         return countDiff;
       }
+    } else if (this.pairSortField === 'gl') {
+      const fieldDiff = this.compareNorm(a.glNorm, b.glNorm) * factor;
+      if (fieldDiff !== 0) {
+        return fieldDiff;
+      }
     } else {
-      const fieldDiff = this.compareText(a[this.pairSortField], b[this.pairSortField]) * factor;
+      const fieldDiff = this.compareNorm(a.esNorm, b.esNorm) * factor;
       if (fieldDiff !== 0) {
         return fieldDiff;
       }
     }
 
-    return this.compareText(a.es, b.es) || this.compareText(a.gl, b.gl);
+    return this.compareNorm(a.esNorm, b.esNorm) || this.compareNorm(a.glNorm, b.glNorm);
   }
 
   private compareAlignments(a: Alignment, b: Alignment): number {
     const factor = this.directionFactor(this.alignmentSortDirection);
-    const primaryDiff =
-      this.compareText(a[this.alignmentSortField], b[this.alignmentSortField]) * factor;
+    let primaryDiff = 0;
+
+    switch (this.alignmentSortField) {
+      case 'pairGl':
+        primaryDiff = this.compareNorm(a.pairGlNorm, b.pairGlNorm) * factor;
+        break;
+      case 'es':
+        primaryDiff = this.compareNorm(a.esNorm, b.esNorm) * factor;
+        break;
+      case 'gl':
+        primaryDiff = this.compareNorm(a.glNorm, b.glNorm) * factor;
+        break;
+      case 'tense':
+        primaryDiff = this.compareNorm(a.tenseNorm, b.tenseNorm) * factor;
+        break;
+      case 'person':
+        primaryDiff = this.compareNorm(a.personNorm, b.personNorm) * factor;
+        break;
+      default:
+        primaryDiff = this.compareNorm(a.pairEsNorm, b.pairEsNorm) * factor;
+        break;
+    }
 
     if (primaryDiff !== 0) {
       return primaryDiff;
     }
 
     return (
-      this.compareText(a.pairEs, b.pairEs) ||
-      this.compareText(a.pairGl, b.pairGl) ||
-      this.compareText(a.tense, b.tense) ||
-      this.compareText(a.person, b.person) ||
-      this.compareText(a.es, b.es) ||
-      this.compareText(a.gl, b.gl)
+      this.compareNorm(a.pairEsNorm, b.pairEsNorm) ||
+      this.compareNorm(a.pairGlNorm, b.pairGlNorm) ||
+      this.compareNorm(a.tenseNorm, b.tenseNorm) ||
+      this.compareNorm(a.personNorm, b.personNorm) ||
+      this.compareNorm(a.esNorm, b.esNorm) ||
+      this.compareNorm(a.glNorm, b.glNorm)
     );
   }
 
@@ -394,24 +545,24 @@ export class AppComponent implements OnInit {
   }
 
   get visibleAlignments(): Alignment[] {
-    return this.filteredAlignments.slice(0, this.maxRows);
+    return this.filteredAlignments;
   }
 
   get visiblePairs(): VerbPair[] {
-    return this.filteredPairs.slice(0, this.maxPairs);
+    return this.filteredPairs;
   }
 
   get hiddenPairCount(): number {
-    return Math.max(this.filteredPairs.length - this.visiblePairs.length, 0);
+    return Math.max(this.totalMatchingPairs - this.filteredPairs.length, 0);
   }
 
   get hiddenAlignmentCount(): number {
-    return Math.max(this.filteredAlignments.length - this.visibleAlignments.length, 0);
+    return Math.max(this.totalMatchingAlignments - this.filteredAlignments.length, 0);
   }
 
   get pairSearchSummary(): string {
     return this.pairSearch.trim()
-      ? `${this.filteredPairs.length.toLocaleString('es-ES')} pares coinciden`
+      ? `${this.totalMatchingPairs.toLocaleString('es-ES')} pares coinciden`
       : `${this.pairs.length.toLocaleString('es-ES')} pares disponibles`;
   }
 

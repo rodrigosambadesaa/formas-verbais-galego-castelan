@@ -17,11 +17,11 @@ $alignmentSortField = in_array($_GET['alignmentSortField'] ?? 'pairEs', ['pairEs
     : 'pairEs';
 $alignmentSortDirection = ($_GET['alignmentSortDirection'] ?? 'asc') === 'desc' ? 'desc' : 'asc';
 
-$pairSearch = (string) ($_GET['pairSearch'] ?? '');
-$alignmentSearch = (string) ($_GET['alignmentSearch'] ?? '');
+$pairSearch = mb_substr((string) ($_GET['pairSearch'] ?? ''), 0, 120, 'UTF-8');
+$alignmentSearch = mb_substr((string) ($_GET['alignmentSearch'] ?? ''), 0, 120, 'UTF-8');
 $selectedTense = (string) ($_GET['tense'] ?? 'ALL');
 $selectedPerson = (string) ($_GET['person'] ?? 'ALL');
-$selectedPairKey = (string) ($_GET['selectedPair'] ?? '');
+$selectedPairKey = mb_substr((string) ($_GET['selectedPair'] ?? ''), 0, 160, 'UTF-8');
 
 $errorMessage = '';
 $dataset = null;
@@ -43,22 +43,11 @@ function build_query(array $params): string
     ));
 }
 
-/**
- * @return list<string>
- */
-function terms(CorpusRepository $repo, string $value): array
-{
-    $normalized = $repo->normalizeText($value);
-    if ($normalized === '') {
-        return [];
-    }
-
-    return array_values(array_filter(explode(' ', $normalized)));
-}
-
 if ($dataset === null) {
-    $pairs = [];
-    $alignments = [];
+    $matchingPairCount = 0;
+    $visiblePairs = [];
+    $hiddenPairCount = 0;
+    $matchingAlignmentCount = 0;
     $tenseOptions = [];
     $personOptions = [];
     $selectedPair = null;
@@ -66,102 +55,30 @@ if ($dataset === null) {
     $hiddenCount = 0;
     $missingAlignments = true;
 } else {
-    $pairs = $dataset['pairs'];
-    $alignments = $dataset['alignments'];
     $tenseOptions = $dataset['tenseOptions'];
     $personOptions = $dataset['personOptions'];
     $missingAlignments = $dataset['missingAlignments'];
 
-    $pairTerms = terms($repo, $pairSearch);
-    $pairs = array_values(array_filter($pairs, static function (array $pair) use ($pairTerms): bool {
-        foreach ($pairTerms as $term) {
-            if (!str_contains($pair['searchBlob'], $term)) {
-                return false;
-            }
-        }
-
-        return true;
-    }));
-
-    usort($pairs, static function (array $a, array $b) use ($pairSortField, $pairSortDirection, $repo): int {
-        $factor = $pairSortDirection === 'asc' ? 1 : -1;
-        if ($pairSortField === 'alignmentCount') {
-            $diff = ($a['alignmentCount'] <=> $b['alignmentCount']) * $factor;
-            if ($diff !== 0) {
-                return $diff;
-            }
-        } else {
-            $diff = $repo->compareText($a[$pairSortField], $b[$pairSortField]) * $factor;
-            if ($diff !== 0) {
-                return $diff;
-            }
-        }
-
-        return $repo->compareText($a['es'], $b['es']) ?: $repo->compareText($a['gl'], $b['gl']);
-    });
-
-    $selectedPair = null;
-    foreach ($pairs as $pair) {
-        if ($pair['key'] === $selectedPairKey) {
-            $selectedPair = $pair;
-            break;
-        }
-    }
-
-    if ($selectedPair === null && $selectedPairKey !== '') {
-        foreach ($dataset['pairs'] as $pair) {
-            if ($pair['key'] === $selectedPairKey) {
-                $selectedPair = $pair;
-                break;
-            }
-        }
-    }
-
-    $alignmentTerms = terms($repo, $alignmentSearch);
-    $alignments = array_values(array_filter($alignments, static function (array $row) use (
+    $result = $repo->query(
+        $dataset,
+        $pairSearch,
+        $alignmentSearch,
         $selectedTense,
         $selectedPerson,
-        $selectedPair,
-        $alignmentTerms
-    ): bool {
-        if ($selectedTense !== 'ALL' && $row['tense'] !== $selectedTense) {
-            return false;
-        }
+        $selectedPairKey,
+        $pairSortField,
+        $pairSortDirection,
+        $alignmentSortField,
+        $alignmentSortDirection,
+    );
 
-        if ($selectedPerson !== 'ALL' && $row['person'] !== $selectedPerson) {
-            return false;
-        }
-
-        if ($selectedPair !== null && $row['pairKey'] !== $selectedPair['key']) {
-            return false;
-        }
-
-        foreach ($alignmentTerms as $term) {
-            if (!str_contains($row['searchBlob'], $term)) {
-                return false;
-            }
-        }
-
-        return true;
-    }));
-
-    usort($alignments, static function (array $a, array $b) use ($alignmentSortField, $alignmentSortDirection, $repo): int {
-        $factor = $alignmentSortDirection === 'asc' ? 1 : -1;
-        $diff = $repo->compareText($a[$alignmentSortField], $b[$alignmentSortField]) * $factor;
-        if ($diff !== 0) {
-            return $diff;
-        }
-
-        return $repo->compareText($a['pairEs'], $b['pairEs'])
-            ?: $repo->compareText($a['pairGl'], $b['pairGl'])
-            ?: $repo->compareText($a['tense'], $b['tense'])
-            ?: $repo->compareText($a['person'], $b['person'])
-            ?: $repo->compareText($a['es'], $b['es'])
-            ?: $repo->compareText($a['gl'], $b['gl']);
-    });
-
-    $visibleAlignments = array_slice($alignments, 0, 300);
-    $hiddenCount = max(count($alignments) - count($visibleAlignments), 0);
+    $matchingPairCount = $result['matchingPairCount'];
+    $visiblePairs = $result['visiblePairs'];
+    $hiddenPairCount = $result['hiddenPairCount'];
+    $selectedPair = $result['selectedPair'];
+    $matchingAlignmentCount = $result['matchingAlignmentCount'];
+    $visibleAlignments = $result['visibleAlignments'];
+    $hiddenCount = $result['hiddenAlignmentCount'];
 }
 
 $baseParams = [
@@ -204,9 +121,9 @@ function alignment_sort_link(string $field, string $label, array $baseParams, st
         <h1>Buscador total de formas verbales en PHP puro</h1>
         <p>Busca infinitivos o formas conjugadas, filtra por tiempo y persona y ordena los resultados sin depender de JavaScript de framework.</p>
         <div class="stats">
-            <article><strong><?= number_format(count($dataset['pairs'] ?? []), 0, ',', '.') ?></strong><div class="muted">Pares de infinitivos</div></article>
-            <article><strong><?= number_format(count($dataset['alignments'] ?? []), 0, ',', '.') ?></strong><div class="muted">Formas alineadas</div></article>
-            <article><strong><?= number_format(count($alignments ?? []), 0, ',', '.') ?></strong><div class="muted">Resultados activos</div></article>
+            <article><strong><?= number_format((int) ($dataset['totalPairs'] ?? 0), 0, ',', '.') ?></strong><div class="muted">Pares de infinitivos</div></article>
+            <article><strong><?= number_format((int) ($dataset['totalAlignments'] ?? 0), 0, ',', '.') ?></strong><div class="muted">Formas alineadas</div></article>
+            <article><strong><?= number_format($matchingAlignmentCount, 0, ',', '.') ?></strong><div class="muted">Resultados activos</div></article>
         </div>
     </section>
 
@@ -215,7 +132,7 @@ function alignment_sort_link(string $field, string $label, array $baseParams, st
             <header>
                 <div>
                     <h2>Pares relacionados</h2>
-                    <small><?= $pairSearch !== '' ? number_format(count($pairs), 0, ',', '.') . ' pares coinciden' : number_format(count($dataset['pairs'] ?? []), 0, ',', '.') . ' pares disponibles' ?></small>
+                    <small><?= $pairSearch !== '' ? number_format($matchingPairCount, 0, ',', '.') . ' pares coinciden' : number_format((int) ($dataset['totalPairs'] ?? 0), 0, ',', '.') . ' pares disponibles' ?></small>
                 </div>
                 <?php if (($selectedPair ?? null) !== null): ?>
                     <span class="pill"><?= htmlspecialchars($selectedPair['es']) ?> → <?= htmlspecialchars($selectedPair['gl']) ?></span>
@@ -228,7 +145,7 @@ function alignment_sort_link(string $field, string $label, array $baseParams, st
                 <input type="hidden" name="person" value="<?= htmlspecialchars($selectedPerson, ENT_QUOTES) ?>">
                 <input type="hidden" name="alignmentSortField" value="<?= htmlspecialchars($alignmentSortField, ENT_QUOTES) ?>">
                 <input type="hidden" name="alignmentSortDirection" value="<?= htmlspecialchars($alignmentSortDirection, ENT_QUOTES) ?>">
-                <input type="text" name="pairSearch" value="<?= htmlspecialchars($pairSearch, ENT_QUOTES) ?>" placeholder="Buscar infinitivo o cualquier forma ES/GL">
+                <input type="text" name="pairSearch" maxlength="120" value="<?= htmlspecialchars($pairSearch, ENT_QUOTES) ?>" placeholder="Buscar infinitivo o cualquier forma ES/GL">
                 <div class="controls-inline">
                     <select name="pairSortField">
                         <option value="es" <?= $pairSortField === 'es' ? 'selected' : '' ?>>Ordenar por ES</option>
@@ -256,7 +173,7 @@ function alignment_sort_link(string $field, string $label, array $baseParams, st
                 <p class="status error"><?= htmlspecialchars($errorMessage) ?></p>
             <?php else: ?>
                 <div class="pair-list">
-                    <?php foreach ($pairs as $pair): ?>
+                    <?php foreach ($visiblePairs as $pair): ?>
                         <?php
                         $query = build_query(array_merge($baseParams, [
                             'selectedPair' => $pair['key'],
@@ -268,8 +185,11 @@ function alignment_sort_link(string $field, string $label, array $baseParams, st
                             <span class="muted"><?= number_format($pair['alignmentCount'], 0, ',', '.') ?> formas</span>
                         </a>
                     <?php endforeach; ?>
-                    <?php if ($pairs === []): ?>
+                    <?php if ($visiblePairs === []): ?>
                         <p class="status">No hay pares que coincidan con la búsqueda actual.</p>
+                    <?php endif; ?>
+                    <?php if ($hiddenPairCount > 0): ?>
+                        <p class="status">Hay <?= number_format($hiddenPairCount, 0, ',', '.') ?> pares adicionales. Refina la búsqueda para verlos.</p>
                     <?php endif; ?>
                 </div>
             <?php endif; ?>
@@ -279,7 +199,7 @@ function alignment_sort_link(string $field, string $label, array $baseParams, st
             <header>
                 <div>
                     <h2>Formas verbales alineadas</h2>
-                    <small>Mostrando <?= number_format(count($visibleAlignments), 0, ',', '.') ?> de <?= number_format(count($alignments), 0, ',', '.') ?> resultados</small>
+                    <small>Mostrando <?= number_format(count($visibleAlignments), 0, ',', '.') ?> de <?= number_format($matchingAlignmentCount, 0, ',', '.') ?> resultados</small>
                 </div>
                 <span class="muted">Orden <?= $alignmentSortDirection === 'asc' ? 'ascendente' : 'descendente' ?> por <?= htmlspecialchars($alignmentSortField) ?></span>
             </header>
@@ -291,7 +211,7 @@ function alignment_sort_link(string $field, string $label, array $baseParams, st
                 <input type="hidden" name="pairSortDirection" value="<?= htmlspecialchars($pairSortDirection, ENT_QUOTES) ?>">
                 <input type="hidden" name="alignmentSortField" value="<?= htmlspecialchars($alignmentSortField, ENT_QUOTES) ?>">
                 <input type="hidden" name="alignmentSortDirection" value="<?= htmlspecialchars($alignmentSortDirection, ENT_QUOTES) ?>">
-                <input type="text" name="alignmentSearch" value="<?= htmlspecialchars($alignmentSearch, ENT_QUOTES) ?>" placeholder="Buscar forma, tiempo, persona o infinitivo">
+                <input type="text" name="alignmentSearch" maxlength="120" value="<?= htmlspecialchars($alignmentSearch, ENT_QUOTES) ?>" placeholder="Buscar forma, tiempo, persona o infinitivo">
                 <select name="tense">
                     <option value="ALL">Todos los tiempos</option>
                     <?php foreach ($tenseOptions as $option): ?>
@@ -319,7 +239,7 @@ function alignment_sort_link(string $field, string $label, array $baseParams, st
 
             <?php if ($missingAlignments): ?>
                 <p class="status">No se encontró `alineaciones_completas.tsv`. La búsqueda completa de formas está deshabilitada.</p>
-            <?php elseif ($alignments === []): ?>
+            <?php elseif ($matchingAlignmentCount === 0): ?>
                 <p class="status">No hay formas alineadas que coincidan con los filtros seleccionados.</p>
             <?php endif; ?>
 
