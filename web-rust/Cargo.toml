@@ -1,0 +1,15 @@
+[package]
+name = "web-rust"
+version = "1.0.0"
+edition = "2021"
+description = "Hardened zero-dependency Rust web interface for the ES-GL verb corpus (OWASP Top 10)"
+publish = false
+
+[dependencies]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

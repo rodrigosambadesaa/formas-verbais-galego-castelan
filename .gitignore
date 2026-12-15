@@ -32,3 +32,6 @@ _inspect.py
 web-java/build/
 web-java/out/
 web-java/target/
+
+# Rust build outputs
+web-rust/target/

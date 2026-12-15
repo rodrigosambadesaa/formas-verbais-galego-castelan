@@ -22,3 +22,4 @@ web-laravel/bootstrap/cache/*.php
 web-java/build
 web-java/out
 web-java/target
+web-rust/target

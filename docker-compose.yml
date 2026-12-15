@@ -80,3 +80,25 @@ services:
       retries: 3
       start_period: 15s
     restart: unless-stopped
+
+  web-rust:
+    build:
+      context: .
+      dockerfile: web-rust/Dockerfile
+    container_name: verbos-es-gl-rust
+    ports:
+      - "28185:8085"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:noexec,nosuid,size=16m
+    healthcheck:
+      test: ["CMD", "/app/web-rust", "--healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped
